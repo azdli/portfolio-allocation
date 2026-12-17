@@ -31,6 +31,7 @@ struct PortfolioAllocationApp: App {
                     .keyboardShortcut("a", modifiers: [.command, .shift])
                     .disabled(store.isLocked)
             }
+            HoldingsSortCommands(store: store)
         }
 
         // Adds "Settings…" (⌘,) to the app menu.
