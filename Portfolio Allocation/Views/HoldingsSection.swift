@@ -27,6 +27,7 @@ struct HoldingsSection: View {
     @Binding var cashText: String
     @Binding var expanded: Set<Asset.ID>
 
+    @AppStorage(HoldingsSort.storageKey) private var sort: HoldingsSort = .standard
     @State private var pendingRemoval: Removal?
     @FocusState private var isCashFieldFocused: Bool
 
@@ -37,7 +38,7 @@ struct HoldingsSection: View {
             columnHeader
             Divider()
 
-            ForEach(snapshot.holdings) { holding in
+            ForEach(sort.sorted(snapshot.holdings, cashToInvest: snapshot.cashToInvest)) { holding in
                 let isExpanded = expanded.contains(holding.id)
                 HoldingRow(
                     line: holding,
@@ -50,7 +51,7 @@ struct HoldingsSection: View {
                 Divider()
 
                 if isExpanded {
-                    ForEach(holding.positions) { line in
+                    ForEach(sort.sorted(holding.positions)) { line in
                         PositionRow(
                             line: line,
                             asset: holding.asset,
@@ -65,6 +66,7 @@ struct HoldingsSection: View {
 
             totalRow
         }
+        .animation(.snappy(duration: 0.2), value: sort)
         .card(padding: 0)
         .alert(pendingRemoval?.title ?? "", item: $pendingRemoval) { removal in
             Button("Remove", role: .destructive) { perform(removal) }
@@ -101,24 +103,26 @@ struct HoldingsSection: View {
 
     private var columnHeader: some View {
         HStack(spacing: Column.spacing) {
-            Text("Holding")
+            ColumnHeading(column: .holding, sort: $sort)
                 .frame(minWidth: Column.holdingMinWidth, maxWidth: .infinity, alignment: .leading)
-            Text("Shares").cell(Column.shares)
-            Text("Price").cell(Column.price)
-            Text("Market value").cell(Column.value)
-            Text("Cost basis").cell(Column.cost)
-            Text("Unrealized G/L").cell(Column.gain)
-            Text("Return").cell(Column.returnPercent)
-            Text("Allocation").cell(Column.allocation)
-            Text("Target").cell(Column.target)
-            Text(snapshot.cashToInvest > 0 ? "Buy with \(Fmt.currency(snapshot.cashToInvest, decimals: 0))" : "To target")
-                .cell(Column.buy)
+            ColumnHeading(column: .shares, sort: $sort).cell(Column.shares)
+            ColumnHeading(column: .price, sort: $sort).cell(Column.price)
+            ColumnHeading(column: .marketValue, sort: $sort).cell(Column.value)
+            ColumnHeading(column: .costBasis, sort: $sort).cell(Column.cost)
+            ColumnHeading(column: .gain, sort: $sort).cell(Column.gain)
+            ColumnHeading(column: .returnPercent, sort: $sort).cell(Column.returnPercent)
+            ColumnHeading(column: .allocation, sort: $sort).cell(Column.allocation)
+            ColumnHeading(column: .target, sort: $sort).cell(Column.target)
+            ColumnHeading(
+                column: .toTarget,
+                title: snapshot.cashToInvest > 0 ? "Buy with \(Fmt.currency(snapshot.cashToInvest, decimals: 0))" : nil,
+                sort: $sort
+            )
+            .cell(Column.buy)
         }
         .font(.subheadline.weight(.semibold))
-        .foregroundStyle(.secondary)
         .lineLimit(1)
         .padding(.horizontal, Column.rowInset)
-        .padding(.vertical, 8)
         .background(Palette.band)
     }
 
@@ -221,6 +225,108 @@ enum Removal: Identifiable {
         case .asset(let asset, let count):
             return "This removes \(asset.symbol) from \(count == 1 ? "the account" : "all \(count) accounts") that hold it."
         }
+    }
+}
+
+// MARK: - Sorting
+
+/// Column title that sorts the table, like AppKit's table headers: the sorted title is bold with a chevron after it
+private struct ColumnHeading: View {
+    let column: HoldingsColumn
+    var title: String?
+    @Binding var sort: HoldingsSort
+
+    var body: some View {
+        let isSorted = sort.column == column
+        let title = title ?? column.title
+
+        Button {
+            sort = sort.clicking(column)
+        } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                    .fontWeight(isSorted ? .bold : .semibold)
+                    .foregroundStyle(isSorted ? .primary : .secondary)
+                if isSorted {
+                    SortIndicator(ascending: sort.ascending)
+                }
+            }
+            // A long title runs into the gap beside it instead of truncating
+            .fixedSize()
+            .frame(maxWidth: .infinity, alignment: column == .holding ? .leading : .trailing)
+        }
+        .buttonStyle(ColumnHeadingStyle())
+        .accessibilityLabel(title)
+        .accessibilityValue(isSorted ? (sort.ascending ? "Sorted ascending" : "Sorted descending") : "")
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Clickable across the whole band, including half the gap on each side; darkens while pressed
+private struct ColumnHeadingStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.vertical, 8)
+            .padding(.horizontal, Column.spacing / 2)
+            .background(configuration.isPressed ? Palette.band : Color.clear)
+            .contentShape(Rectangle())
+            .padding(.horizontal, -Column.spacing / 2)
+    }
+}
+
+/// AppKit's table sort chevron: up for ascending, down for descending
+private struct SortIndicator: View {
+    let ascending: Bool
+
+    var body: some View {
+        Group {
+            if let image = NSImage(named: ascending ? "NSAscendingSortIndicator" : "NSDescendingSortIndicator") {
+                Image(nsImage: image)
+                    .renderingMode(.template)
+            } else {
+                Image(systemName: ascending ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+        }
+        .foregroundStyle(.secondary)
+        .accessibilityHidden(true)
+    }
+}
+
+/// View › Sort By, the menu bar's copy of the column headings
+struct HoldingsSortCommands: Commands {
+    let store: PortfolioStore
+    @AppStorage(HoldingsSort.storageKey) private var sort: HoldingsSort = .standard
+
+    // Checkmark toggles, since inline pickers add stray separators to the menu
+    var body: some Commands {
+        CommandGroup(before: .toolbar) {
+            Menu("Sort By") {
+                ForEach(HoldingsColumn.allCases) { column in
+                    Toggle(column.title, isOn: choosing(column))
+                }
+                Divider()
+                Toggle("Ascending", isOn: choosing(ascending: true))
+                Toggle("Descending", isOn: choosing(ascending: false))
+            }
+            .disabled(store.isLocked || store.portfolio.positions.isEmpty)
+            Divider()
+        }
+    }
+
+    /// Choosing a column works like clicking its heading
+    private func choosing(_ column: HoldingsColumn) -> Binding<Bool> {
+        Binding(
+            get: { sort.column == column },
+            set: { _ in if sort.column != column { sort = .by(column) } }
+        )
+    }
+
+    private func choosing(ascending: Bool) -> Binding<Bool> {
+        Binding(
+            get: { sort.ascending == ascending },
+            set: { _ in sort.ascending = ascending }
+        )
     }
 }
 
