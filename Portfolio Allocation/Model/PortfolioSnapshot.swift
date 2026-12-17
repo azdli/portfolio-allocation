@@ -104,7 +104,7 @@ struct PortfolioSnapshot {
             let cost: Double
         }
 
-        let raws: [Raw] = PortfolioStore.tableOrder(portfolio.assets).map { asset in
+        let raws: [Raw] = PortfolioStore.addedOrder(portfolio.assets).map { asset in
             let held = portfolio.positions
                 .filter { $0.assetID == asset.id }
                 .compactMap { position in accountsByID[position.accountID].map { (position: position, account: $0) } }

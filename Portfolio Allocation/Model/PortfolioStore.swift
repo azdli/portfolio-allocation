@@ -55,14 +55,14 @@ final class PortfolioStore {
 
     // MARK: - Lookups
 
-    /// Symbols held in an account, in table order.
+    /// Symbols held in an account, in the order they were added.
     func symbols(in accountID: Account.ID) -> [String] {
         let held = Set(portfolio.positions.filter { $0.accountID == accountID }.map(\.assetID))
-        return Self.tableOrder(portfolio.assets).filter { held.contains($0.id) }.map(\.symbol)
+        return Self.addedOrder(portfolio.assets).filter { held.contains($0.id) }.map(\.symbol)
     }
 
     /// Assets in the order they were added, with the cash class last.
-    static func tableOrder(_ assets: [Asset]) -> [Asset] {
+    static func addedOrder(_ assets: [Asset]) -> [Asset] {
         assets.filter { $0.assetClass != .cash } + assets.filter { $0.assetClass == .cash }
     }
 
